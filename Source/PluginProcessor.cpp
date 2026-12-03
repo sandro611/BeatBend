@@ -7,7 +7,7 @@ namespace {
 constexpr int numEffects = 5;
 const juce::StringArray onIds { "tapeOn", "stutterOn", "gateOn", "pitchOn", "glitchOn" };
 const juce::StringArray effectNames { "Tape Stop", "Stutter", "Gate", "Pitch", "Glitch" };
-const juce::StringArray divisions { "1/2", "1/4", "1/8", "1/16" };
+const juce::StringArray divisions { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/8T", "1/16T", "1/32T" };
 const char* divisionIds[numEffects] { "tapeDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
 const char* controlIds[numEffects] { "tapeAmount", "stutterRepeats", "gateDuty", "pitchAmount", "glitchAmount" };
 const char* controlNames[numEffects] { "Brake", "Repeats", "Open", "Shift", "Amount" };
@@ -26,6 +26,10 @@ BeatAudioProcessor::APVTS::ParameterLayout BeatAudioProcessor::createParameterLa
         layout.add(std::make_unique<juce::AudioParameterFloat>("wet"+juce::String(i), effectNames[i]+" Mix", juce::NormalisableRange<float>(0.0f,1.0f), 0.7f));
         layout.add(std::make_unique<juce::AudioParameterChoice>(divisionIds[i], effectNames[i]+" Division", divisions, 1));
     }
+    layout.add(std::make_unique<juce::AudioParameterBool>("gridSnap", "Grid Snap", true));
+    for (int lane=0; lane<numEffects; ++lane)
+        for (int step=0; step<16; ++step)
+            layout.add(std::make_unique<juce::AudioParameterFloat>("grid"+juce::String(lane)+"_"+juce::String(step), effectNames[lane]+" Grid "+juce::String(step+1), juce::NormalisableRange<float>(0.0f,1.0f,0.001f), 1.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("tapeAmount", "Tape Stop Amount", juce::NormalisableRange<float>(0.0f,1.0f), 0.9f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("stutterRepeats", "Stutter Repeats", juce::NormalisableRange<float>(2.0f,8.0f,1.0f), 4.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("gateDuty", "Gate Open", juce::NormalisableRange<float>(0.05f,0.95f,0.01f), 0.5f));
@@ -79,14 +83,16 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
     }
     std::array<float,numEffects> wet{},divisionBeats{},controls{};
     std::array<bool,numEffects> enabled{};
-    constexpr std::array<float,4> beatValues {2.0f,1.0f,0.5f,0.25f};
+    constexpr std::array<float,10> beatValues {4.0f,2.0f,1.0f,0.5f,0.25f,0.125f,0.0625f,1.0f/3.0f,1.0f/6.0f,1.0f/12.0f};
     for(int i=0;i<numEffects;++i) {
         wet[static_cast<size_t>(i)]=value(("wet"+juce::String(i)).toRawUTF8());
         enabled[static_cast<size_t>(i)]=value(onIds[i].toRawUTF8())>0.5f;
-        const int division=juce::jlimit(0,3,static_cast<int>(std::round(value(divisionIds[i]))));
+        const int division=juce::jlimit(0,9,static_cast<int>(std::round(value(divisionIds[i]))));
         divisionBeats[static_cast<size_t>(i)]=beatValues[static_cast<size_t>(division)];
         controls[static_cast<size_t>(i)]=value(controlIds[i]);
     }
+    std::array<std::array<float,16>,numEffects> gridValues{};
+    for(int lane=0;lane<numEffects;++lane) for(int point=0;point<16;++point) gridValues[static_cast<size_t>(lane)][static_cast<size_t>(point)]=value(("grid"+juce::String(lane)+"_"+juce::String(point)).toRawUTF8());
     const double beatsPerSample=bpm/(60.0*sampleRateHz);
     const float grainLength=static_cast<float>(sampleRateHz*0.12);
     for(int s=0;s<numSamples;++s) {
@@ -100,6 +106,8 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
             step[static_cast<size_t>(i)]=static_cast<int64_t>(std::floor(cycles));
             phase[static_cast<size_t>(i)]=cycles-std::floor(cycles);
         }
+        std::array<float,numEffects> shape{};
+        for(int lane=0;lane<numEffects;++lane) { const float position=static_cast<float>(phase[static_cast<size_t>(lane)]*16.0); const int point=juce::jlimit(0,15,static_cast<int>(position)); const int next=(point+1)%16; const float fraction=position-static_cast<float>(point); shape[static_cast<size_t>(lane)]=gridValues[static_cast<size_t>(lane)][static_cast<size_t>(point)]*(1.0f-fraction)+gridValues[static_cast<size_t>(lane)][static_cast<size_t>(next)]*fraction; }
         for(int ch=0;ch<channels;++ch) {
             const float input=buffer.getSample(ch,s);float y=input;
             auto blend=[](float dry,float fx,float amount){return dry+(fx-dry)*amount;};
@@ -112,7 +120,7 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
             if(!tapeReadReady[static_cast<size_t>(ch)]){tapeReadPosition[static_cast<size_t>(ch)]=static_cast<float>(w)-1.0f;tapeReadReady[static_cast<size_t>(ch)]=true;}
             if(enabled[0]) {
                 const float brake=static_cast<float>(juce::jlimit(0.0,1.0,(phase[0]-0.5)*2.0));
-                const float speed=1.0f-controls[0]*brake*brake;
+                const float speed=1.0f-controls[0]*shape[0]*brake*brake;
                 const float tape=readAt(0,ch,tapeReadPosition[static_cast<size_t>(ch)]);
                 tapeReadPosition[static_cast<size_t>(ch)]+=speed;
                 if(tapeReadPosition[static_cast<size_t>(ch)]>=static_cast<float>(rings[0][static_cast<size_t>(ch)].size()))tapeReadPosition[static_cast<size_t>(ch)]-=static_cast<float>(rings[0][static_cast<size_t>(ch)].size());
@@ -125,15 +133,15 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
                 const float slice=cycleSamples/repeats;
                 const float within=static_cast<float>(phase[1])*cycleSamples;
                 const float delay=cycleSamples-slice+std::fmod(within,slice);
-                y=blend(y,readDelay(1,ch,delay),wet[1]);
+                y=blend(y,readDelay(1,ch,delay),wet[1]*shape[1]);
             } else rings[1][static_cast<size_t>(ch)][static_cast<size_t>(w)]=y;
             if(enabled[2]) {
-                const float gate=phase[2]<controls[2]?1.0f:0.0f;
+                const float gate=phase[2]<controls[2]*shape[2]?1.0f:0.0f;
                 y=blend(y,y*gate,wet[2]);
             }
             if(enabled[3]) {
                 auto& ring=rings[3][static_cast<size_t>(ch)];ring[static_cast<size_t>(w)]=y;
-                const float signedShift=(step[3]%2==0)?controls[3]:-controls[3];
+                const float signedShift=(step[3]%2==0)?controls[3]*shape[3]:-controls[3]*shape[3];
                 const float pitchRatio=std::pow(2.0f,signedShift/12.0f);
                 const float p=std::fmod(static_cast<float>(w),grainLength)/grainLength,p2=std::fmod(p+0.5f,1.0f);
                 const float d1=std::max(4.0f,grainLength*(1.0f-p)),d2=std::max(4.0f,grainLength*(1.0f-p2));
@@ -147,11 +155,11 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
                 const uint32_t hash=static_cast<uint32_t>((seed^(seed>>30))*0xbf58476d1ce4e5b9ULL);
                 const float randomStep=static_cast<float>(hash&0xffffU)/65535.0f;
                 float glitch=y;
-                if(randomStep<controls[4]) {
+                if(randomStep<controls[4]*shape[4]) {
                     const float stepLength=static_cast<float>(divisionBeats[4]*60.0*sampleRateHz/bpm);
                     glitch=readDelay(4,ch,std::max(2.0f,stepLength*0.65f));
                 }
-                const float bits=16.0f-controls[4]*12.0f,levels=std::pow(2.0f,bits);
+                const float bits=16.0f-controls[4]*shape[4]*12.0f,levels=std::pow(2.0f,bits);
                 glitch=std::round(glitch*levels)/levels;
                 y=blend(y,glitch,wet[4]);
             } else rings[4][static_cast<size_t>(ch)][static_cast<size_t>(w)]=y;
