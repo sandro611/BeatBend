@@ -75,8 +75,8 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer,juce::Mid
     auto value=[this](const char* id){return parameters.getRawParameterValue(id)->load();};
     const float masterMix=value("mix");
     double bpm=120.0,ppqAtStart=freePpq;
-    if(auto* playHead=getPlayHead()) {
-        if(const auto pos=playHead->getPosition()) {
+    if(auto* hostTransport=getPlayHead()) {
+        if(const auto pos=hostTransport->getPosition()) {
             if(const auto hostBpm=pos->getBpm())bpm=juce::jlimit(20.0,400.0,*hostBpm);
             if(const auto ppq=pos->getPpqPosition())ppqAtStart=*ppq;
         }

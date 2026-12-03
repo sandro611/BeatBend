@@ -9,7 +9,7 @@ const juce::StringArray controlNames { "BRAKE", "REPEATS", "OPEN", "SHIFT", "AMO
 const juce::StringArray divisionIds { "tapeDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
 }
 
-BeatAudioProcessorEditor::BeatAudioProcessorEditor(BeatAudioProcessor& p):AudioProcessorEditor(&p),processor(p)
+BeatAudioProcessorEditor::BeatAudioProcessorEditor(BeatAudioProcessor& p):AudioProcessorEditor(&p),processor(p),gridEditor(p)
 {
     setSize(980,760);
     gridEditor.setOpaque(false); addAndMakeVisible(gridEditor);
