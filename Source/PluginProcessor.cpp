@@ -6,14 +6,14 @@
 namespace {
 constexpr int numEffects = 5;
 constexpr int gridTargetCount = 21;
-const juce::StringArray onIds { "warpOn", "stutterOn", "gateOn", "pitchOn", "glitchOn" };
-const juce::StringArray effectNames { "Warp", "Stutter", "Gate", "Pitch", "Glitch" };
+const juce::StringArray onIds { "beatRepeatOn", "stutterOn", "gateOn", "pitchOn", "glitchOn" };
+const juce::StringArray effectNames { "Beat Repeat", "Stutter", "Gate", "Pitch", "Glitch" };
 const juce::StringArray divisions { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/8T", "1/16T", "1/32T" };
-const char* divisionIds[numEffects] { "warpDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
-const char* controlIds[numEffects] { "warpSpeed", "stutterRepeats", "gateDuty", "pitchAmount", "glitchAmount" };
-const char* controlNames[numEffects] { "Speed", "Repeats", "Open", "Shift", "Amount" };
-const juce::StringArray gridTargetIds { "mix", "warpOn", "wet0", "warpSpeed", "warpDivision", "stutterOn", "wet1", "stutterRepeats", "stutterDivision", "gateOn", "wet2", "gateDuty", "gateDivision", "pitchOn", "wet3", "pitchAmount", "pitchDivision", "glitchOn", "wet4", "glitchAmount", "glitchDivision" };
-const juce::StringArray gridTargetNames { "Output Mix", "Warp On", "Warp Mix", "Warp Speed", "Warp Division", "Stutter On", "Stutter Mix", "Stutter Repeats", "Stutter Division", "Gate On", "Gate Mix", "Gate Open", "Gate Division", "Pitch On", "Pitch Mix", "Pitch Shift", "Pitch Division", "Glitch On", "Glitch Mix", "Glitch Amount", "Glitch Division" };
+const char* divisionIds[numEffects] { "beatRepeatDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
+const char* controlIds[numEffects] { "beatRepeatCount", "stutterRepeats", "gateDuty", "pitchAmount", "glitchAmount" };
+const char* controlNames[numEffects] { "Repeats", "Repeats", "Open", "Shift", "Amount" };
+const juce::StringArray gridTargetIds { "mix", "beatRepeatOn", "wet0", "beatRepeatCount", "beatRepeatDivision", "stutterOn", "wet1", "stutterRepeats", "stutterDivision", "gateOn", "wet2", "gateDuty", "gateDivision", "pitchOn", "wet3", "pitchAmount", "pitchDivision", "glitchOn", "wet4", "glitchAmount", "glitchDivision" };
+const juce::StringArray gridTargetNames { "Output Mix", "Beat Repeat On", "Beat Repeat Mix", "Beat Repeat Count", "Beat Repeat Division", "Stutter On", "Stutter Mix", "Stutter Repeats", "Stutter Division", "Gate On", "Gate Mix", "Gate Open", "Gate Division", "Pitch On", "Pitch Mix", "Pitch Shift", "Pitch Division", "Glitch On", "Glitch Mix", "Glitch Amount", "Glitch Division" };
 }
 
 BeatAudioProcessor::BeatAudioProcessor()
@@ -37,7 +37,7 @@ BeatAudioProcessor::APVTS::ParameterLayout BeatAudioProcessor::createParameterLa
         for (int step=0; step<16; ++step)
             layout.add(std::make_unique<juce::AudioParameterFloat>("grid"+juce::String(target)+"_"+juce::String(step), gridTargetNames[target]+" Step "+juce::String(step+1), juce::NormalisableRange<float>(0.0f,1.0f,0.001f), 0.5f));
     }
-    layout.add(std::make_unique<juce::AudioParameterFloat>("warpSpeed", "Warp Speed", juce::NormalisableRange<float>(0.25f,2.0f,0.001f), 1.0f));
+    layout.add(std::make_unique<juce::AudioParameterFloat>("beatRepeatCount", "Beat Repeat Count", juce::NormalisableRange<float>(2.0f,16.0f,1.0f), 4.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("stutterRepeats", "Stutter Repeats", juce::NormalisableRange<float>(2.0f,8.0f,1.0f), 4.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("gateDuty", "Gate Open", juce::NormalisableRange<float>(0.05f,0.95f,0.01f), 0.5f));
     layout.add(std::make_unique<juce::AudioParameterFloat>("pitchAmount", "Pitch Shift", juce::NormalisableRange<float>(-12.0f,12.0f,0.01f), 7.0f));
@@ -56,7 +56,7 @@ void BeatAudioProcessor::prepareToPlay(double sampleRate, int)
     sampleRateHz=sampleRate;
     const auto size=static_cast<size_t>(std::max(4096.0,sampleRateHz*8.0));
     for(auto& fx:rings)for(auto& ch:fx)ch.assign(size,0.0f);
-    write=0;freePpq=0.0;lastWarpStep=std::numeric_limits<int64_t>::min();warpReadReady.fill(false);warpReadPosition.fill(0.0f);warpLoopStart.fill(0.0f);warpLoopLength.fill(0.0f);
+    write=0;freePpq=0.0;
 }
 
 float BeatAudioProcessor::readAt(int effect,int channel,float position) const noexcept
@@ -133,33 +133,19 @@ void BeatAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         for(int ch=0;ch<channels;++ch) {
             const float input=buffer.getSample(ch,s);float y=input;
             auto blend=[](float dry,float fx,float amount){return dry+(fx-dry)*amount;};
-            // Warp plays a tempo-synced audio window at a controllable rate.
+            // Beat Repeat leaves the first half of the division dry, then retriggers a captured slice.
             rings[0][static_cast<size_t>(ch)][static_cast<size_t>(w)]=y;
-            const float warpCycleSamples=juce::jlimit(64.0f,static_cast<float>(rings[0][static_cast<size_t>(ch)].size()-2),static_cast<float>(divisionBeats[0]*60.0*sampleRateHz/bpm));
-            if(ch==0&&step[0]!=lastWarpStep) {
-                for(int c=0;c<channels;++c) {
-                    warpLoopLength[static_cast<size_t>(c)]=warpCycleSamples;
-                    warpLoopStart[static_cast<size_t>(c)]=static_cast<float>(w)-warpCycleSamples;
-                    warpReadPosition[static_cast<size_t>(c)]=warpLoopStart[static_cast<size_t>(c)];
-                    warpReadReady[static_cast<size_t>(c)]=true;
-                }
-                lastWarpStep=step[0];
-            }
-            if(!warpReadReady[static_cast<size_t>(ch)]) {
-                warpLoopLength[static_cast<size_t>(ch)]=warpCycleSamples;
-                warpLoopStart[static_cast<size_t>(ch)]=static_cast<float>(w)-warpCycleSamples;
-                warpReadPosition[static_cast<size_t>(ch)]=warpLoopStart[static_cast<size_t>(ch)];
-                warpReadReady[static_cast<size_t>(ch)]=true;
-            }
             if(enabled[0]) {
-                const float warpLength=std::max(64.0f,warpLoopLength[static_cast<size_t>(ch)]);
-                float offset=std::fmod(warpReadPosition[static_cast<size_t>(ch)]-warpLoopStart[static_cast<size_t>(ch)],warpLength);if(offset<0.0f)offset+=warpLength;
-                const float warpRead=readAt(0,ch,warpLoopStart[static_cast<size_t>(ch)]+offset);
-                const float speed=juce::jlimit(0.25f,2.0f,controls[0]);
-                const float advanced=std::fmod(offset+speed,warpLength);
-                warpReadPosition[static_cast<size_t>(ch)]=warpLoopStart[static_cast<size_t>(ch)]+advanced;
-                y=blend(y,warpRead,wet[0]);
-            } else { warpReadReady[static_cast<size_t>(ch)]=false; }
+                const float cycleSamples=static_cast<float>(divisionBeats[0]*60.0*sampleRateHz/bpm);
+                const float repeatCount=juce::jlimit(2.0f,16.0f,controls[0]);
+                const float repeatSlice=std::max(1.0f,(cycleSamples*0.5f)/repeatCount);
+                const float within=static_cast<float>(phase[0])*cycleSamples;
+                if(within>=cycleSamples*0.5f) {
+                    const float slicePosition=std::fmod(within-cycleSamples*0.5f,repeatSlice);
+                    const float delay=std::max(1.0f,cycleSamples*0.5f-slicePosition);
+                    y=blend(y,readDelay(0,ch,delay),wet[0]);
+                }
+            }
             if(enabled[1]) {
                 rings[1][static_cast<size_t>(ch)][static_cast<size_t>(w)]=y;
                 const float cycleSamples=static_cast<float>(divisionBeats[1]*60.0*sampleRateHz/bpm);

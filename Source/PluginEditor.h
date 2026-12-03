@@ -32,13 +32,14 @@ private:
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,5> wetAttachment,controlAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>,5> divisionAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> masterAttachment;
-    juce::Label gridTitle, targetLabel, divisionGridLabel;
-    juce::ComboBox gridTargetSelect, gridTimeDivision;
+    juce::Label gridTitle, targetLabel, divisionGridLabel, waveformLabel;
+    juce::ComboBox gridTargetSelect, gridTimeDivision, waveformSelect;
     juce::ToggleButton mapGrid, gridSnap;
-    juce::TextButton randomizeButton;
+    juce::TextButton randomizeButton, applyWaveformButton;
     BeatGridEditor gridEditor;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> snapAttachment, mapAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> targetAttachment, gridDivisionAttachment;
     void updateGridMapAttachment();
+    void applyGridWaveform();
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BeatAudioProcessorEditor)
 };

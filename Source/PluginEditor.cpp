@@ -1,19 +1,20 @@
 #include "PluginEditor.h"
 
 namespace {
-const juce::StringArray namesList { "WARP", "STUTTER", "GATE", "PITCH", "GLITCH" };
-const juce::StringArray onIds { "warpOn", "stutterOn", "gateOn", "pitchOn", "glitchOn" };
+const juce::StringArray namesList { "BEAT REPEAT", "STUTTER", "GATE", "PITCH", "GLITCH" };
+const juce::StringArray onIds { "beatRepeatOn", "stutterOn", "gateOn", "pitchOn", "glitchOn" };
 const juce::StringArray wetIds { "wet0", "wet1", "wet2", "wet3", "wet4" };
-const juce::StringArray controlIds { "warpSpeed", "stutterRepeats", "gateDuty", "pitchAmount", "glitchAmount" };
-const juce::StringArray controlNames { "SPEED", "REPEATS", "OPEN", "SHIFT", "AMOUNT" };
-const juce::StringArray divisionIds { "warpDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
-const juce::StringArray gridTargetNames { "Output Mix", "Warp On", "Warp Mix", "Warp Speed", "Warp Division", "Stutter On", "Stutter Mix", "Stutter Repeats", "Stutter Division", "Gate On", "Gate Mix", "Gate Open", "Gate Division", "Pitch On", "Pitch Mix", "Pitch Shift", "Pitch Division", "Glitch On", "Glitch Mix", "Glitch Amount", "Glitch Division" };
+const juce::StringArray controlIds { "beatRepeatCount", "stutterRepeats", "gateDuty", "pitchAmount", "glitchAmount" };
+const juce::StringArray controlNames { "REPEATS", "REPEATS", "OPEN", "SHIFT", "AMOUNT" };
+const juce::StringArray divisionIds { "beatRepeatDivision", "stutterDivision", "gateDivision", "pitchDivision", "glitchDivision" };
+const juce::StringArray gridTargetNames { "Output Mix", "Beat Repeat On", "Beat Repeat Mix", "Beat Repeat Count", "Beat Repeat Division", "Stutter On", "Stutter Mix", "Stutter Repeats", "Stutter Division", "Gate On", "Gate Mix", "Gate Open", "Gate Division", "Pitch On", "Pitch Mix", "Pitch Shift", "Pitch Division", "Glitch On", "Glitch Mix", "Glitch Amount", "Glitch Division" };
 const juce::StringArray gridDivisions { "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/8T", "1/16T", "1/32T" };
+const juce::StringArray waveformNames { "Flat", "Ramp Up", "Ramp Down", "Triangle", "Sine", "Pulse", "Beat Repeat Burst", "Beat Repeat Build", "Time Stretch Down", "Time Stretch Curve" };
 }
 
 BeatAudioProcessorEditor::BeatAudioProcessorEditor(BeatAudioProcessor& p):AudioProcessorEditor(&p),processor(p),gridEditor(p)
 {
-    setSize(980,760);
+    setSize(980,800);
     gridEditor.setOpaque(false); addAndMakeVisible(gridEditor);
     gridTitle.setText("PARAMETER GRID",juce::dontSendNotification);gridTitle.setFont(juce::Font(juce::FontOptions(12.0f,juce::Font::bold)));gridTitle.setColour(juce::Label::textColourId,juce::Colour(0xffdce3eb));addAndMakeVisible(gridTitle);
     targetLabel.setText("TARGET",juce::dontSendNotification);targetLabel.setFont(juce::Font(juce::FontOptions(9.0f)));targetLabel.setColour(juce::Label::textColourId,juce::Colour(0xff778493));addAndMakeVisible(targetLabel);
@@ -25,6 +26,9 @@ BeatAudioProcessorEditor::BeatAudioProcessorEditor(BeatAudioProcessor& p):AudioP
     mapGrid.setButtonText("MAP");mapGrid.setColour(juce::ToggleButton::textColourId,juce::Colour(0xff9eabb8));mapGrid.setColour(juce::ToggleButton::tickColourId,juce::Colour(0xffd2ef42));addAndMakeVisible(mapGrid);
     gridSnap.setButtonText("SNAP / QUANTIZE");gridSnap.setColour(juce::ToggleButton::textColourId,juce::Colour(0xff9eabb8));gridSnap.setColour(juce::ToggleButton::tickColourId,juce::Colour(0xffd2ef42));addAndMakeVisible(gridSnap);snapAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters,"gridSnap",gridSnap);
     randomizeButton.setButtonText("RANDOMIZE ALL");randomizeButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff29333d));randomizeButton.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffd2ef42));randomizeButton.onClick=[this]{processor.randomizeAllParameters();gridEditor.repaint();};addAndMakeVisible(randomizeButton);
+    waveformLabel.setText("WAVEFORM LIBRARY",juce::dontSendNotification);waveformLabel.setFont(juce::Font(juce::FontOptions(9.0f)));waveformLabel.setColour(juce::Label::textColourId,juce::Colour(0xff778493));addAndMakeVisible(waveformLabel);
+    for(int i=0;i<waveformNames.size();++i)waveformSelect.addItem(waveformNames[i],i+1);waveformSelect.setSelectedId(1);waveformSelect.setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff1a222c));waveformSelect.setColour(juce::ComboBox::textColourId,juce::Colour(0xffdce3eb));waveformSelect.setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff303b48));addAndMakeVisible(waveformSelect);
+    applyWaveformButton.setButtonText("APPLY + MAP");applyWaveformButton.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff29333d));applyWaveformButton.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffd2ef42));applyWaveformButton.onClick=[this]{applyGridWaveform();};addAndMakeVisible(applyWaveformButton);
     updateGridMapAttachment();
     title.setText("BEAT",juce::dontSendNotification);title.setFont(juce::Font(juce::FontOptions(30.0f,juce::Font::bold)));title.setColour(juce::Label::textColourId,juce::Colour(0xffe9edf2));addAndMakeVisible(title);
     subtitle.setText("RHYTHMIC TIME / PITCH / GLITCH",juce::dontSendNotification);subtitle.setFont(juce::Font(juce::FontOptions(11.0f)));subtitle.setColour(juce::Label::textColourId,juce::Colour(0xff778493));addAndMakeVisible(subtitle);
@@ -53,8 +57,8 @@ void BeatAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(juce::Colour(0xffd2ef42));g.fillRoundedRectangle(27.0f,26.0f,4.0f,46.0f,2.0f);
     for(int i=0;i<5;++i){const int x=20+i*190;g.setColour(juce::Colour(0xff151c24));g.fillRoundedRectangle(static_cast<float>(x),104.0f,180.0f,330.0f,9.0f);g.setColour(juce::Colour(0xff26313d));g.drawRoundedRectangle(static_cast<float>(x),104.0f,180.0f,330.0f,9.0f,1.0f);}
     g.setColour(juce::Colour(0xff26313d));g.drawRoundedRectangle(20.0f,451.0f,940.0f,48.0f,8.0f,1.0f);
-    g.setColour(juce::Colour(0xff151c24));g.fillRoundedRectangle(20.0f,516.0f,940.0f,220.0f,9.0f);g.setColour(juce::Colour(0xff26313d));g.drawRoundedRectangle(20.0f,516.0f,940.0f,220.0f,9.0f,1.0f);
-    g.setColour(juce::Colour(0xff778493));g.setFont(10.0f);g.drawText("GRID MODULATION SYNCED TO HOST TEMPO",36,464,180,18,juce::Justification::centredLeft);
+    g.setColour(juce::Colour(0xff151c24));g.fillRoundedRectangle(20.0f,516.0f,940.0f,270.0f,9.0f);g.setColour(juce::Colour(0xff26313d));g.drawRoundedRectangle(20.0f,516.0f,940.0f,270.0f,9.0f,1.0f);
+    g.setColour(juce::Colour(0xff778493));g.setFont(10.0f);g.drawText("GRID SYNCED TO HOST TEMPO",36,464,180,18,juce::Justification::centredLeft);
 }
 
 void BeatAudioProcessorEditor::resized()
@@ -62,7 +66,7 @@ void BeatAudioProcessorEditor::resized()
     title.setBounds(42,23,180,38);subtitle.setBounds(44,61,280,20);
     for(int i=0;i<5;++i){const int x=20+i*190;names[static_cast<size_t>(i)].setBounds(x+16,121,148,22);on[static_cast<size_t>(i)].setBounds(x+16,151,150,22);wetLabels[static_cast<size_t>(i)].setBounds(x+48,188,84,16);wet[static_cast<size_t>(i)].setBounds(x+46,204,88,96);controlLabels[static_cast<size_t>(i)].setBounds(x+42,306,96,16);control[static_cast<size_t>(i)].setBounds(x+39,322,102,82);divisionLabels[static_cast<size_t>(i)].setBounds(x+28,405,124,14);division[static_cast<size_t>(i)].setBounds(x+26,419,128,24);}
     mixLabel.setBounds(236,463,65,20);masterMix.setBounds(302,458,250,28);
-    gridTitle.setBounds(38,527,130,20);targetLabel.setBounds(168,527,55,18);gridTargetSelect.setBounds(223,524,150,26);divisionGridLabel.setBounds(380,527,58,18);gridTimeDivision.setBounds(438,524,86,26);mapGrid.setButtonText("MAP TARGET");mapGrid.setBounds(530,524,90,26);gridSnap.setBounds(625,524,140,26);randomizeButton.setBounds(790,524,152,26);gridEditor.setBounds(38,555,904,162);
+    gridTitle.setBounds(38,527,130,20);targetLabel.setBounds(168,527,55,18);gridTargetSelect.setBounds(223,524,150,26);divisionGridLabel.setBounds(380,527,58,18);gridTimeDivision.setBounds(438,524,86,26);mapGrid.setButtonText("MAP TARGET");mapGrid.setBounds(530,524,90,26);gridSnap.setBounds(625,524,140,26);randomizeButton.setBounds(790,524,152,26);waveformLabel.setBounds(38,562,82,18);waveformSelect.setBounds(122,558,230,26);applyWaveformButton.setBounds(362,558,130,26);gridEditor.setBounds(38,598,904,162);
 }
 
 void BeatAudioProcessorEditor::updateGridMapAttachment()
@@ -71,6 +75,34 @@ void BeatAudioProcessorEditor::updateGridMapAttachment()
     gridEditor.setTarget(target);
     mapAttachment.reset();
     mapAttachment=std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(processor.parameters,"gridMap"+juce::String(target),mapGrid);
+}
+
+void BeatAudioProcessorEditor::applyGridWaveform()
+{
+    const int preset=juce::jlimit(0,waveformNames.size()-1,waveformSelect.getSelectedId()-1);
+    for(int step=0;step<16;++step) {
+        const float x=static_cast<float>(step)/15.0f;
+        float value=0.5f;
+        switch(preset) {
+            case 1: value=x; break;
+            case 2: value=1.0f-x; break;
+            case 3: value=1.0f-std::abs(2.0f*x-1.0f); break;
+            case 4: value=0.5f+0.5f*std::sin(juce::MathConstants<float>::twoPi*static_cast<float>(step)/16.0f); break;
+            case 5: value=(step%4<2)?1.0f:0.0f; break;
+            case 6: { constexpr std::array<float,16> burst {0,0,0,0,0,0,0,0,1,0.15f,1,0.15f,1,0.15f,1,0}; value=burst[static_cast<size_t>(step)]; break; }
+            case 7: { constexpr std::array<float,16> build {0,0,0,0,0.2f,0.2f,0,0.2f,0,1,0,1,0,1,0,1}; value=build[static_cast<size_t>(step)]; break; }
+            case 8: value=1.0f-0.8f*x; break;
+            case 9: { const float eased=x*x*(3.0f-2.0f*x); value=1.0f-0.82f*eased; break; }
+            default: value=0.5f; break;
+        }
+        if(gridSnap.getToggleState())value=std::round(value*16.0f)/16.0f;
+        const auto id="grid"+juce::String(juce::jlimit(0,20,gridTargetSelect.getSelectedId()-1))+"_"+juce::String(step);
+        if(auto* parameter=processor.parameters.getParameter(id)) {
+            parameter->beginChangeGesture();parameter->setValueNotifyingHost(parameter->convertTo0to1(value));parameter->endChangeGesture();
+        }
+    }
+    if(!mapGrid.getToggleState())mapGrid.setToggleState(true,juce::sendNotificationSync);
+    gridEditor.repaint();
 }
 
 void BeatGridEditor::paint(juce::Graphics& g)
